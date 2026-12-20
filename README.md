@@ -162,12 +162,22 @@ npm run build
 ---
 
 ## Screenshots / Demonstration
-> **TODO before submission:** Capture 3–4 screenshots from `http://localhost:5173` (Home, Trails + GPS Discovery, Trail Detail + Weather/Booking Modal, Live Feed) and save them under `docs/screenshots/`, or add a Loom/YouTube demo link below.
 
-- `docs/screenshots/home.png` — *(add screenshot)*
-- `docs/screenshots/trails-gps.png` — *(add screenshot)*
-- `docs/screenshots/trail-detail.png` — *(add screenshot)*
-- `docs/screenshots/live-feed.png` — *(add screenshot)*
+### Home — Live Range Snapshot & Overview
+![SAHYADRI X Home Page](./docs/screenshots/home.jpg)
+
+### Trails & GPS Nearby Discovery
+![Verified Sahyadri Trails and GPS Discovery](./docs/screenshots/trails-gps.jpg)
+
+### Live Trail Condition Feed
+![Live Trail Condition Feed](./docs/screenshots/live-feed.png)
+
+### Weather & Forest Safety Alerts
+![Weather and Forest Safety Alerts](./docs/screenshots/safety-alerts.png)
+
+### Authentication & Demo Reviewer Login
+![SAHYADRI X Login Page](./docs/screenshots/auth.png)
+
 - **Live Demo / Walkthrough Video:** *(optional — add link)*
 
 ---
