@@ -80,7 +80,7 @@ flowchart LR
 
 ### 1. Clone the Repository
 ```bash
-git clone <YOUR_PUBLIC_GITHUB_REPO_URL>
+git clone https://github.com/krishnagadhave/Frigga-Assesment.git
 cd "Frigga Assesment"
 ```
 
@@ -91,7 +91,7 @@ npm install
 cp .env.example .env
 # Update MONGO_URI and JWT_SECRET in server/.env if needed
 ```
-The local MongoDB instance must run as a replica set named `rs0` to support the booking transactions. The example URI is `mongodb://127.0.0.1:27017/sahyadri_x?replicaSet=rs0`.
+The local MongoDB instance must run as a replica set named `rs0` to support the booking transactions. The example URI is `mongodb://127.0.0.1:27017/sahyadri_x?replicaSet=rs0`. To start a local replica-set member, run `mongod --replSet rs0 --dbpath <your-data-directory>`. In a second terminal, initialize it with `mongosh --eval "rs.initiate()"`.
 *(On Windows PowerShell: `Copy-Item .env.example .env`)*
 
 ### 3. Install Frontend (`client/`)
@@ -203,7 +203,7 @@ If `TEST_MONGO_URI` is set, the backend suite uses that URI instead; point it on
 
 3. **Task 3 — Frontend Filter UX Enhancement (`client/src/pages/TrailsPage.jsx`)**
    - **How Code0 helped:** Added the guide-requested **Open Only** toggle and applied it to results from both standard listing and GPS nearby discovery.
-   - **Independently verified:** Manually toggled Open Only in normal and Near Me (GPS) modes and confirmed the visible results update. The production build succeeds, and source inspection confirms the filter preserves GPS ordering.
+   - **Independently verified:** Manually toggled Open Only in normal and Near Me (GPS) modes and confirmed the visible results update. `npm run lint` passed, and the production build succeeds; source inspection confirms the filter preserves GPS ordering.
    - **Outcome:** The filter is implemented and manually verified in both listing modes.
 
 4. **Task 4 — Weather Fallback & Resilience Review (`server/src/utils/weather.js`)**
