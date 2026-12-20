@@ -15,6 +15,7 @@ export function TrailsPage() {
   const [difficulty, setDifficulty] = useState('');
   const [season, setSeason] = useState('');
   const [sort, setSort] = useState('');
+  const [openOnly, setOpenOnly] = useState(false);
 
   const [nearbyOrigin, setNearbyOrigin] = useState(null);
   const [gpsStatus, setGpsStatus] = useState('');
@@ -41,17 +42,17 @@ export function TrailsPage() {
               t.baseVillage.toLowerCase().includes(q)
           );
         }
-        setTrails(filtered);
+        setTrails(openOnly ? filtered.filter((trail) => trail.safetyStatus === 'open') : filtered);
       } else {
         const res = await api.getTrails({ search, difficulty, season, sort });
-        setTrails(res.trails);
+        setTrails(openOnly ? res.trails.filter((trail) => trail.safetyStatus === 'open') : res.trails);
       }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [search, difficulty, season, sort, nearbyOrigin]);
+  }, [search, difficulty, season, sort, nearbyOrigin, openOnly]);
 
   useEffect(() => {
     const timer = setTimeout(fetchTrails, 180);
@@ -88,6 +89,7 @@ export function TrailsPage() {
     setDifficulty('');
     setSeason('');
     setSort('');
+    setOpenOnly(false);
     setNearbyOrigin(null);
     setGpsStatus('');
   }
@@ -155,6 +157,15 @@ export function TrailsPage() {
               <option value="distance_asc">Shortest Hike</option>
             </select>
           )}
+
+          <button
+            type="button"
+            className={`chip${openOnly ? ' active' : ''}`}
+            aria-pressed={openOnly}
+            onClick={() => setOpenOnly((current) => !current)}
+          >
+            Open Only
+          </button>
 
           <button type="button" className="btn btn-accent" onClick={handleUseGps}>
             <Compass size={16} />

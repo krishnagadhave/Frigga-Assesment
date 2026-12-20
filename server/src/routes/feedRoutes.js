@@ -6,12 +6,12 @@ import {
   toggleLikePost,
 } from '../controllers/feedController.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
-import { createFeedPostSchema } from '../utils/validators.js';
+import { validateBody, validateQuery } from '../middleware/validate.js';
+import { createFeedPostSchema, feedListQuerySchema } from '../utils/validators.js';
 
 const router = Router();
 
-router.get('/', optionalAuth, listFeedPosts);
+router.get('/', optionalAuth, validateQuery(feedListQuerySchema), listFeedPosts);
 router.post('/', requireAuth, validateBody(createFeedPostSchema), createFeedPost);
 router.post('/:id/like', requireAuth, toggleLikePost);
 router.delete('/:id', requireAuth, deleteFeedPost);

@@ -6,20 +6,20 @@ import { PUNE_CENTER, haversineKm } from '../utils/geo.js';
 import { getTrailWeather } from '../utils/weather.js';
 
 export const listTrails = asyncHandler(async (req, res) => {
-  const { search, difficulty, season, safetyStatus, sort } = req.query;
+  const { search, difficulty, season, safetyStatus, sort } = req.validatedQuery;
   const filter = {};
 
-  if (difficulty && ['easy', 'moderate', 'hard'].includes(difficulty)) {
+  if (difficulty) {
     filter.difficulty = difficulty;
   }
-  if (season && ['Post-Monsoon', 'Winter', 'Monsoon', 'All Season'].includes(season)) {
+  if (season) {
     filter.bestSeason = season;
   }
-  if (safetyStatus && ['open', 'caution', 'restricted'].includes(safetyStatus)) {
+  if (safetyStatus) {
     filter.safetyStatus = safetyStatus;
   }
-  if (search && String(search).trim()) {
-    const q = String(search).trim();
+  if (search) {
+    const q = search;
     const safeRegex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     filter.$or = [{ name: safeRegex }, { region: safeRegex }, { baseVillage: safeRegex }, { summary: safeRegex }];
   }

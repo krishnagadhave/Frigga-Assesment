@@ -9,7 +9,7 @@ Planning a weekend trek around Pune usually means juggling fragmented WhatsApp g
 
 ## Features & Functionality
 - **Verified Weekend Trek Bookings:** Browse 8 curated Sahyadri trails (Rajgad, Sinhagad, Torna, Lohagad, Visapur, Harishchandragad, Kalsubai, Andharban) with difficulty, elevation, distance, duration, upcoming weekend dates, live seat availability, and fixed **Pune pickup points** (Swargate, FC Road, Wakad, Pune Station, etc.).
-- **Atomic Seat Reservation & Cancellations:** Booking validates trail safety status, batch date, pickup point, and reserves seats atomically in MongoDB (`$expr` + `$inc`) to prevent overbooking. Cancelling a booking releases seats back into the pool.
+- **Atomic Seat Reservation & Cancellations:** Booking validates trail safety status, batch date, and pickup point, then reserves seats and creates the booking in one MongoDB transaction. Cancellation atomically changes a confirmed booking and releases its seats; conditional updates prevent overbooking and double cancellation.
 - **GPS-Based Nearby Trail Discovery:** Uses the browser Geolocation API (with graceful fallback to Pune City Center `18.5204, 73.8567`) backed by a **MongoDB `2dsphere` geospatial index** (`$geoNear`) to sort trails by exact distance in kilometers.
 - **Live Trail Condition Feed (Twitter-style):** Authenticated trekkers post short (≤280 char) condition updates tagged by trail, condition (`clear`, `foggy`, `crowded`, `slippery`, `rain`, `parking`, `closed`), and crowd level, plus helpful likes and delete-own controls.
 - **Weather & Forest Safety Alerts:** Displays active Forest Dept, weather, route, and crowd alerts sorted by severity (`critical`, `warning`, `advisory`, `info`). Trail detail pages also fetch live weather via **Open-Meteo** with caching, timeout protection, and an estimated fallback if offline.
@@ -25,7 +25,8 @@ Planning a weekend trek around Pune usually means juggling fragmented WhatsApp g
 | **Database** | MongoDB 8.0 + Mongoose 8 (`2dsphere` geospatial index, text/compound indexes) |
 | **Auth** | `jsonwebtoken` (JWT) + `bcryptjs` |
 | **Weather API** | Open-Meteo (keyless) with safe offline fallback |
-| **Testing** | Node.js built-in test runner (`node:test`, `node:assert`) + `supertest` |
+| **Testing** | Node.js built-in test runner (`node:test`, `node:assert`) + `supertest` + `mongodb-memory-server` replica set |
+| **Frontend quality** | ESLint flat config with React Hooks and Fast Refresh rules |
 
 ---
 
@@ -60,6 +61,7 @@ flowchart LR
 │   └── tests/api.test.js      # Automated end-to-end API tests
 └── client/
     ├── vite.config.js         # Proxies /api -> http://localhost:5000
+    ├── eslint.config.js       # Client lint rules
     └── src/
         ├── api/client.js      # Fetch wrapper + structured error handling
         ├── context/AuthContext.jsx
@@ -72,9 +74,9 @@ flowchart LR
 ## Setup & Installation Instructions
 
 ### Prerequisites
-- **Node.js** v18+ (developed on v22.14.0)
+- **Node.js** v22.18+ for the current lint/test development dependencies
 - **npm** v9+
-- **MongoDB** running locally (`mongodb://127.0.0.1:27017`) **or** a MongoDB Atlas URI
+- **MongoDB** configured as a replica set (required for transactional bookings) or a MongoDB Atlas replica set
 
 ### 1. Clone the Repository
 ```bash
@@ -89,6 +91,7 @@ npm install
 cp .env.example .env
 # Update MONGO_URI and JWT_SECRET in server/.env if needed
 ```
+The local MongoDB instance must run as a replica set named `rs0` to support the booking transactions. The example URI is `mongodb://127.0.0.1:27017/sahyadri_x?replicaSet=rs0`.
 *(On Windows PowerShell: `Copy-Item .env.example .env`)*
 
 ### 3. Install Frontend (`client/`)
@@ -128,14 +131,16 @@ Open `http://localhost:5173` in your browser. Vite automatically proxies `/api/*
 
 ### Running Tests & Production Build
 ```bash
-# Backend automated API & DB tests (uses a separate sahyadri_x_test database)
+# Backend API/integration tests (uses a disposable in-memory replica set by default)
 cd server
 npm test
 
-# Frontend production build check
+# Frontend lint and production build checks
 cd client
+npm run lint
 npm run build
 ```
+If `TEST_MONGO_URI` is set, the backend suite uses that URI instead; point it only at a disposable test database because the suite clears its collections and drops that database.
 
 ---
 
@@ -146,17 +151,17 @@ npm run build
 | `POST` | `/api/auth/register` | Public | Register a new trekker account |
 | `POST` | `/api/auth/login` | Public | Log in and receive JWT |
 | `GET` | `/api/auth/me` | JWT | Fetch current user profile |
-| `GET` | `/api/trails` | Public | List trails (`search`, `difficulty`, `season`, `sort`) |
+| `GET` | `/api/trails` | Public | List trails (`search`, `difficulty`, `season`, `safetyStatus`, `sort`; invalid filters return 400) |
 | `GET` | `/api/trails/nearby` | Public | Geospatial `2dsphere` query (`lat`, `lng`, `maxKm`) |
 | `GET` | `/api/trails/:slugOrId` | Optional | Trail details, pickup points, live weather, alerts & recent feed |
 | `POST` | `/api/bookings` | JWT | Create booking with atomic seat check |
 | `GET` | `/api/bookings/me` | JWT | List authenticated user's bookings |
 | `PATCH` | `/api/bookings/:id/cancel` | JWT | Cancel booking & release seats |
-| `GET` | `/api/feed` | Optional | Live trail condition feed (`trailId`, `condition`, `limit`) |
+| `GET` | `/api/feed` | Optional | Live trail condition feed (`trailId`, `condition`, `limit`; invalid filters return 400) |
 | `POST` | `/api/feed` | JWT | Publish a live condition update |
 | `POST` | `/api/feed/:id/like` | JWT | Toggle helpful upvote |
 | `DELETE` | `/api/feed/:id` | JWT | Delete your own feed post |
-| `GET` | `/api/alerts` | Public | Active safety/weather alerts (`severity`, `category`) |
+| `GET` | `/api/alerts` | Public | Active safety/weather alerts (`severity`, `category`, `trailId`; invalid filters return 400) |
 | `GET` | `/api/alerts/stats` | Public | Dashboard live snapshot metrics |
 
 ---
@@ -183,35 +188,33 @@ npm run build
 ---
 
 ## AI Development Experience (Code0 VS Code Extension)
-> **TODO before submission:** Complete 3–5 tasks in [CODE0_GUIDE.md](./CODE0_GUIDE.md) using the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0) and replace the placeholders below with your **actual** experience, independent verification, and final outcomes.
-
-**Overall Summary:** *(Briefly describe how Code0 helped you understand, review, enhance, or test this MERN codebase, and where you relied on independent verification.)*
+**Overall Summary:** CodeZero was used to trace the geospatial, booking, validation, and weather flows, restore the assessment guide, implement transactional booking and filter validation, add the Open Only trail filter, and add automated checks. The findings were independently checked against the source and backend integration suite. The Open Only control was manually checked in both listing modes, and live Open-Meteo weather was confirmed on a trail detail page.
 
 ### Specific Tasks Where Code0 Was Used
 1. **Task 1 — Geospatial Query Walkthrough (`server/src/controllers/trailController.js`)**
-   - **How Code0 helped:** *(fill in after running Task 1 in CODE0_GUIDE.md)*
-   - **Independently verified:** *(fill in what you tested/checked)*
-   - **Outcome:** *(fill in final result)*
+   - **How Code0 helped:** Traced the `2dsphere` index, longitude/latitude coordinate order, and `$geoNear` aggregation and confirmed how invalid coordinates are validated.
+   - **Independently verified:** The nearby API integration test requests Pune coordinates with `maxKm=100` and asserts nondecreasing distance values.
+   - **Outcome:** Coordinate order and sorted nearby results are covered by the passing API suite; no geospatial code change was needed.
 
 2. **Task 2 — Atomic Booking & Concurrency Review (`server/src/controllers/bookingController.js`)**
-   - **How Code0 helped:** *(fill in after running Task 2)*
-   - **Independently verified:** *(fill in what you tested/checked)*
-   - **Outcome:** *(fill in final result)*
+   - **How Code0 helped:** Identified that seat reservation, booking creation, booking status change, and seat release were separate writes, leaving rollback and concurrent-cancellation integrity gaps.
+   - **Independently verified:** Integration tests race two requests for the final seat, race two cancellations, and simulate booking persistence failure.
+   - **Outcome:** Reservation/create and cancellation/release now share MongoDB transactions. The backend suite passes 18 tests, including the concurrency and rollback cases.
 
 3. **Task 3 — Frontend Filter UX Enhancement (`client/src/pages/TrailsPage.jsx`)**
-   - **How Code0 helped:** *(fill in after running Task 3)*
-   - **Independently verified:** *(fill in what you tested/checked)*
-   - **Outcome:** *(fill in final result)*
+   - **How Code0 helped:** Added the guide-requested **Open Only** toggle and applied it to results from both standard listing and GPS nearby discovery.
+   - **Independently verified:** Manually toggled Open Only in normal and Near Me (GPS) modes and confirmed the visible results update. The production build succeeds, and source inspection confirms the filter preserves GPS ordering.
+   - **Outcome:** The filter is implemented and manually verified in both listing modes.
 
 4. **Task 4 — Weather Fallback & Resilience Review (`server/src/utils/weather.js`)**
-   - **How Code0 helped:** *(fill in after running Task 4)*
-   - **Independently verified:** *(fill in what you tested/checked)*
-   - **Outcome:** *(fill in final result)*
+   - **How Code0 helped:** Traced the Open-Meteo abort timeout, live and fallback cache lifetimes, estimated response, and the widget's Live/Estimated label.
+   - **Independently verified:** With live weather disabled in the API test environment, the trail-detail integration test asserts `weather.source` is `estimated`. Manually visited `/trails/rajgad-fort` with live weather enabled and confirmed Open-Meteo data loads.
+   - **Outcome:** The estimated fallback passes automated verification, and the live-provider path was manually verified.
 
 5. **Task 5 — Automated Validation Test Case (`server/tests/api.test.js`)**
-   - **How Code0 helped:** *(fill in after running Task 5)*
-   - **Independently verified:** *(fill in what you tested/checked)*
-   - **Outcome:** *(fill in final result)*
+   - **How Code0 helped:** Added integration cases for feed messages shorter than six characters and malformed trail IDs, plus invalid list filters and limits.
+   - **Independently verified:** Tests assert HTTP 400 and the `{ error, details }` response shape; `npm test` passes all 18 tests.
+   - **Outcome:** Invalid feed payloads and trail/feed/alert query filters now fail with structured validation errors.
 
 ---
 

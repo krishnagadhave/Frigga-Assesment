@@ -1,6 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import request from 'supertest';
 
 process.env.NODE_ENV = 'test';
@@ -14,18 +15,26 @@ import { Booking } from '../src/models/Booking.js';
 import { FeedPost } from '../src/models/FeedPost.js';
 import { SafetyAlert } from '../src/models/SafetyAlert.js';
 
-const TEST_MONGO_URI = process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017/sahyadri_x_test';
+const TEST_MONGO_URI = process.env.TEST_MONGO_URI;
 
 let app;
+let mongoServer;
 let openTrail;
 let restrictedTrail;
+let raceTrail;
 let userToken;
 let otherToken;
 let createdBookingId;
 let createdPostId;
 
 before(async () => {
-  await mongoose.connect(TEST_MONGO_URI);
+  if (TEST_MONGO_URI) {
+    await mongoose.connect(TEST_MONGO_URI);
+  } else {
+    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+    await mongoose.connect(mongoServer.getUri());
+  }
+
   await Promise.all([
     User.deleteMany({}),
     Trail.deleteMany({}),
@@ -76,6 +85,27 @@ before(async () => {
     location: { type: 'Point', coordinates: [73.4011, 18.4526] },
   });
 
+  raceTrail = await Trail.create({
+    slug: 'booking-race-test',
+    name: 'Booking Race Test Trail',
+    region: 'Velhe',
+    baseVillage: 'Gunjavane',
+    difficulty: 'easy',
+    elevationM: 800,
+    distanceKm: 5,
+    durationHrs: 3,
+    bestSeason: 'Winter',
+    summary: 'Trail with one remaining seat for concurrency testing.',
+    trekDates: ['2026-12-26'],
+    priceInr: 500,
+    maxSeats: 2,
+    seatsBooked: 1,
+    verified: false,
+    pickupPoints: [{ name: 'FC Road', time: '05:20 AM' }],
+    safetyStatus: 'open',
+    location: { type: 'Point', coordinates: [0, 0] },
+  });
+
   await SafetyAlert.create({
     trail: restrictedTrail._id,
     title: 'Test Restriction Alert',
@@ -89,8 +119,13 @@ before(async () => {
 });
 
 after(async () => {
-  await mongoose.connection.dropDatabase();
-  await mongoose.disconnect();
+  if (mongoose.connection.readyState === 1) {
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  }
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
 });
 
 describe('Health & Auth APIs', () => {
@@ -163,7 +198,7 @@ describe('Trails & Geospatial Discovery APIs', () => {
   });
 
   it('GET /api/trails/nearby sorts by MongoDB 2dsphere distance', async () => {
-    const res = await request(app).get('/api/trails/nearby?lat=18.5204&lng=73.8567&maxKm=150');
+    const res = await request(app).get('/api/trails/nearby?lat=18.5204&lng=73.8567&maxKm=100');
     assert.equal(res.status, 200);
     assert.equal(res.body.count, 2);
     assert.ok(res.body.trails[0].distanceFromUserKm <= res.body.trails[1].distanceFromUserKm);
@@ -179,6 +214,61 @@ describe('Trails & Geospatial Discovery APIs', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.trail.name, 'Rajgad Fort');
     assert.ok(res.body.weather.temperatureC !== undefined);
+    assert.equal(res.body.weather.source, 'estimated');
+  });
+});
+
+describe('Query Validation APIs', () => {
+  it('accepts valid trail filters and rejects invalid values', async () => {
+    const valid = await request(app).get('/api/trails').query({
+      difficulty: 'moderate',
+      season: 'Post-Monsoon',
+      safetyStatus: 'open',
+      sort: 'distance_asc',
+    });
+    assert.equal(valid.status, 200);
+    assert.equal(valid.body.count, 1);
+    assert.equal(valid.body.trails[0].slug, 'rajgad-test');
+
+    const invalid = await request(app).get('/api/trails').query({ difficulty: 'expert' });
+    assert.equal(invalid.status, 400);
+    assert.ok(invalid.body.error);
+    assert.equal(invalid.body.details[0].field, 'difficulty');
+  });
+
+  it('rejects invalid feed filters and out-of-range limits', async () => {
+    const invalidCondition = await request(app).get('/api/feed?condition=sunny');
+    assert.equal(invalidCondition.status, 400);
+    assert.equal(invalidCondition.body.details[0].field, 'condition');
+
+    const invalidTrail = await request(app).get('/api/feed?trailId=not-an-id');
+    assert.equal(invalidTrail.status, 400);
+    assert.equal(invalidTrail.body.details[0].field, 'trailId');
+
+    const invalidLimit = await request(app).get('/api/feed?limit=61');
+    assert.equal(invalidLimit.status, 400);
+    assert.equal(invalidLimit.body.details[0].field, 'limit');
+
+    const valid = await request(app).get('/api/feed?condition=foggy&limit=5');
+    assert.equal(valid.status, 200);
+  });
+
+  it('rejects invalid alert filters and accepts valid ones', async () => {
+    const invalidSeverity = await request(app).get('/api/alerts?severity=urgent');
+    assert.equal(invalidSeverity.status, 400);
+    assert.equal(invalidSeverity.body.details[0].field, 'severity');
+
+    const invalidCategory = await request(app).get('/api/alerts?category=travel');
+    assert.equal(invalidCategory.status, 400);
+    assert.equal(invalidCategory.body.details[0].field, 'category');
+
+    const invalidTrail = await request(app).get('/api/alerts?trailId=bad');
+    assert.equal(invalidTrail.status, 400);
+    assert.equal(invalidTrail.body.details[0].field, 'trailId');
+
+    const valid = await request(app).get('/api/alerts?severity=critical&category=forest');
+    assert.equal(valid.status, 200);
+    assert.equal(valid.body.count, 1);
   });
 });
 
@@ -231,23 +321,104 @@ describe('Atomic Booking Lifecycle APIs', () => {
     assert.equal(myRes.status, 200);
     assert.equal(myRes.body.count, 1);
 
-    const cancelRes = await request(app)
-      .patch(`/api/bookings/${createdBookingId}/cancel`)
-      .set('Authorization', `Bearer ${userToken}`);
-    assert.equal(cancelRes.status, 200);
-    assert.equal(cancelRes.body.booking.status, 'cancelled');
+    const cancellationResults = await Promise.all([
+      request(app)
+        .patch(`/api/bookings/${createdBookingId}/cancel`)
+        .set('Authorization', `Bearer ${userToken}`),
+      request(app)
+        .patch(`/api/bookings/${createdBookingId}/cancel`)
+        .set('Authorization', `Bearer ${userToken}`),
+    ]);
+    assert.deepEqual(
+      cancellationResults.map((res) => res.status).sort(),
+      [200, 400]
+    );
 
     const refreshed = await Trail.findById(openTrail._id);
     assert.equal(refreshed.seatsBooked, 1);
+    const cancelledBooking = await Booking.findById(createdBookingId);
+    assert.equal(cancelledBooking.status, 'cancelled');
+  });
 
-    const doubleCancel = await request(app)
-      .patch(`/api/bookings/${createdBookingId}/cancel`)
-      .set('Authorization', `Bearer ${userToken}`);
-    assert.equal(doubleCancel.status, 400);
+  it('allows only one concurrent booking for the final available seat', async () => {
+    const requests = [1, 2].map(() =>
+      request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          trailId: raceTrail._id.toString(),
+          trekDate: '2026-12-26',
+          seats: 1,
+          pickupPoint: 'FC Road',
+          emergencyContact: '9822011223',
+        })
+    );
+    const results = await Promise.all(requests);
+
+    assert.deepEqual(
+      results.map((res) => res.status).sort(),
+      [201, 409]
+    );
+    const refreshedTrail = await Trail.findById(raceTrail._id);
+    assert.equal(refreshedTrail.seatsBooked, 2);
+    assert.equal(await Booking.countDocuments({ trail: raceTrail._id }), 1);
+  });
+
+  it('rolls back the seat reservation when booking creation fails', async () => {
+    const originalCreate = Booking.create;
+    Booking.create = async () => {
+      throw new Error('Simulated booking persistence failure.');
+    };
+
+    let response;
+    try {
+      response = await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          trailId: openTrail._id.toString(),
+          trekDate: '2026-12-26',
+          seats: 1,
+          pickupPoint: 'FC Road',
+          emergencyContact: '9822011223',
+        });
+    } finally {
+      Booking.create = originalCreate;
+    }
+
+    assert.equal(response.status, 500);
+    const refreshedTrail = await Trail.findById(openTrail._id);
+    assert.equal(refreshedTrail.seatsBooked, 1);
   });
 });
 
 describe('Live Feed & Safety Alerts APIs', () => {
+  it('returns structured 400 validation errors for invalid feed-post inputs', async () => {
+    const shortMessage = await request(app)
+      .post('/api/feed')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        trailId: openTrail._id.toString(),
+        condition: 'foggy',
+        message: 'short',
+      });
+    assert.equal(shortMessage.status, 400);
+    assert.ok(shortMessage.body.error);
+    assert.ok(Array.isArray(shortMessage.body.details));
+
+    const invalidTrail = await request(app)
+      .post('/api/feed')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        trailId: 'not-an-object-id',
+        condition: 'foggy',
+        message: 'A valid length message.',
+      });
+    assert.equal(invalidTrail.status, 400);
+    assert.ok(invalidTrail.body.error);
+    assert.ok(Array.isArray(invalidTrail.body.details));
+  });
+
   it('creates, likes, protects ownership, and deletes a feed post', async () => {
     const createRes = await request(app)
       .post('/api/feed')

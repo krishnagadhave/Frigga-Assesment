@@ -4,16 +4,16 @@ import { FeedPost } from '../models/FeedPost.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 
 export const listAlerts = asyncHandler(async (req, res) => {
-  const { severity, category, trailId } = req.query;
+  const { severity, category, trailId } = req.validatedQuery;
   const filter = { active: true };
 
-  if (severity && ['info', 'advisory', 'warning', 'critical'].includes(String(severity))) {
+  if (severity) {
     filter.severity = severity;
   }
-  if (category && ['weather', 'forest', 'crowd', 'route'].includes(String(category))) {
+  if (category) {
     filter.category = category;
   }
-  if (trailId && /^[0-9a-fA-F]{24}$/.test(String(trailId))) {
+  if (trailId) {
     filter.$or = [{ trail: trailId }, { trail: null }];
   }
 

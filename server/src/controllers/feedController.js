@@ -10,26 +10,21 @@ function serializePost(postDoc, userId) {
 }
 
 export const listFeedPosts = asyncHandler(async (req, res) => {
-  const { trailId, condition, limit } = req.query;
+  const { trailId, condition, limit } = req.validatedQuery;
   const filter = {};
 
-  if (trailId && /^[0-9a-fA-F]{24}$/.test(String(trailId))) {
+  if (trailId) {
     filter.trail = trailId;
   }
-  if (
-    condition &&
-    ['clear', 'foggy', 'crowded', 'slippery', 'rain', 'parking', 'closed'].includes(String(condition))
-  ) {
+  if (condition) {
     filter.condition = condition;
   }
-
-  const maxLimit = Math.min(Math.max(Number(limit) || 30, 1), 60);
 
   const posts = await FeedPost.find(filter)
     .populate('author', 'name city experienceLevel')
     .populate('trail', 'name slug region difficulty')
     .sort({ createdAt: -1 })
-    .limit(maxLimit);
+    .limit(limit);
 
   res.json({
     count: posts.length,

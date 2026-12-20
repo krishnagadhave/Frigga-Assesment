@@ -5,7 +5,8 @@ import { createApp } from './app.js';
 dotenv.config();
 
 const PORT = Number(process.env.PORT) || 5000;
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/sahyadri_x';
+const MONGO_URI =
+  process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/sahyadri_x?replicaSet=rs0';
 
 async function bootstrap() {
   if (!process.env.JWT_SECRET) {
